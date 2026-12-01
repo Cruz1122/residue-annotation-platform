@@ -18,3 +18,7 @@ data/
 *.log
 
 run/secrets/
+
+.cursor/
+.opencode/
+

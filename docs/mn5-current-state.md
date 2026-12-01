@@ -11,7 +11,7 @@ Este documento separa tres fuentes de información:
 - **Verificado remotamente por SFTP:** la raíz GPFS, su inventario de código/documentación y los contratos de los stages, sin ejecutar jobs ni modificar el filesystem.
 - **Especificado pero no verificado:** resultados científicos, disponibilidad de binarios/GPU/cuota, aceptación institucional de automatización y ejecución real contra MN5. El checkout ya contiene las interfaces locales del cliente HPC, el inspector read-only y una frontera SCP para inputs pequeños; sus gates remotos siguen pendientes.
 
-La VPN se levantó en el host y el perfil corregido `bsc001997@glogin4.bsc.es` abrió una sesión SFTP autenticada. La host key coincidió con una entrada ya existente en `~/.ssh/known_hosts`. La inspección se limitó a `pwd`, listados y lecturas de código/documentación dentro de la raíz autorizada; no se abrió shell remota, no se enviaron jobs y no se escribió en MN5.
+La VPN se levantó en el host y la cuenta SSH configurada (`<usuario-mn5>@glogin4.bsc.es`) abrió una sesión SFTP autenticada. La host key coincidió con una entrada ya existente en `~/.ssh/known_hosts`. La inspección se limitó a `pwd`, listados y lecturas de código/documentación dentro de la raíz autorizada; no se abrió shell remota, no se enviaron jobs y no se escribió en MN5.
 
 ## Perfil de conexión recibido
 
@@ -21,17 +21,17 @@ El siguiente perfil documenta los valores proporcionados. Las variables con `PAS
 | --- | --- | --- | --- |
 | `HPC_VPN_HOST` | `gw.bsc.es` | Gateway VPN | Resuelto localmente; proceso VPN activo |
 | `HPC_VPN_PORT` | `443` | Puerto del gateway VPN | Conectividad VPN observada |
-| `HPC_VPN_USERNAME` | `mmenaca` | Usuario de la VPN | VPN levantada; no se documenta el secreto |
+| `HPC_VPN_USERNAME` | `<usuario-vpn>` | Usuario de la VPN | VPN levantada; no se documenta el secreto |
 | `HPC_VPN_REQUIRED` | `true` | La conexión remota exige VPN | Requisito declarado |
 | `HPC_SSH_HOST` | `glogin4.bsc.es` | Host de login SSH/SFTP | Resuelto y accesible por TCP/22 a través de la VPN |
 | `HPC_SSH_PORT` | `22` | Puerto SSH | TCP/22 verificado y SFTP autenticado |
-| `HPC_SSH_USERNAME` | `bsc001997` | Cuenta de login SSH | Autenticación SFTP verificada |
+| `HPC_SSH_USERNAME` | `<usuario-mn5>` | Cuenta de login SSH | Autenticación SFTP verificada |
 | `HPC_SSH_AUTH_METHOD` | `password` | Método de autenticación SSH | Autenticación SFTP verificada |
 | `HPC_SSH_PASSWORD_FILE` | `/run/secrets/hpc_ssh_password` | Archivo secreto para SSH | Ruta absoluta ausente; fichero local ignorado con `0600` usado sin leerlo en pantalla |
 | `HPC_VPN_PASSWORD_FILE` | `/run/secrets/hpc_vpn_password` | Archivo secreto para VPN | Ruta declarada; contenido ausente del repositorio |
-| `HPC_POLL_INTERVAL_SECONDS` | `30` | Cadencia objetivo para consultar jobs | Configuración propuesta; no consumida por el código actual |
+| `HPC_POLL_INTERVAL_SECONDS` | `30` | Cadencia objetivo para consultar jobs | Configuración propuesta; la plataforma usa `WORKER_POLL_INTERVAL_SECONDS` y `MN5_EXTERNAL_SYNC_INTERVAL_SECONDS` |
 
-El nombre `HPC_*` es el perfil recibido para este repositorio. El contrato importado de inspección propone además nombres `MN5_*` (`MN5_SSH_USER`, `MN5_READONLY_ROOT`, etc.). No se deben asumir como alias automáticos: la normalización de nombres debe resolverse antes de implementar el change `0009` y quedar registrada en un ADR.
+El bloque `HPC_*` convive en el código actual con variables `MN5_*` dedicadas a inspección read-only (`MN5_INSPECTION_*`, `MN5_ROOT`) y sincronización externa (`MN5_EXTERNAL_*`); ambos grupos están definidos en [`backend/app/core/config.py`](../backend/app/core/config.py) y [`.env.example`](../.env.example).
 
 ## Perímetro MN5 documentado
 
@@ -91,7 +91,7 @@ El 2026-10-10 se completó el siguiente preflight y una inspección SFTP acotada
 - `gw.bsc.es` resolvió a `84.88.52.240`.
 - El alias inicial `glogin.bsc.es` no tiene respuesta DNS; el perfil corregido usa `glogin4.bsc.es`, que resolvió a `212.128.225.11` y aceptó TCP/22 por la VPN.
 - La host key ED25519 `SHA256:c3d+hIywoqNHYQlYsmXFisK3wPXiPoGNS/V5NYFsvlQ` coincidió con `~/.ssh/known_hosts`; no se desactivó la validación ni se aceptó una clave nueva a ciegas.
-- Se abrió SFTP con `bsc001997@glogin4.bsc.es`, usando autenticación por contraseña y sin shell remoto. `pwd` confirmó la sesión y los listados permitieron observar la raíz GPFS y su árbol de código/documentación.
+- Se abrió SFTP con `<usuario-mn5>@glogin4.bsc.es`, usando autenticación por contraseña y sin shell remoto. `pwd` confirmó la sesión y los listados permitieron observar la raíz GPFS y su árbol de código/documentación.
 - La raíz `/gpfs/projects/bsc08/bsc001997/vcfs_1000geno/hilo_integrado_anotacion` contiene `orchestration/`, `stages/`, `tests/`, `docs/`, `resources/`, `dependencies/`, `inputs/` y scripts de Slurm. Hay 19 paquetes bajo `stages/`; `orchestration/registry.py` registra 18 y `variant_structure_relaxation` queda standalone.
 - Se leyeron contratos, adapters, cores/componentes seleccionados, documentación de stages y tests para producir el [inventario de código de stages](mn5-stage-code-inventory.md).
 - No se ejecutó shell remota, Slurm, GPFS mutador, ningún stage ni smoke científico. No se validaron resultados, binarios, cuotas, GPUs o licencias.
@@ -263,22 +263,21 @@ La siguiente información no está verificada y no debe presentarse como disponi
 - ejecución real de `HPCClient` contra Slurm/MN5, incluido el SCP de uploads pequeños;
 - aceptación de un `ReadOnlyMN5Inspector` contra el entorno autorizado y la matriz completa de casos.
 
-La matriz [MN5 read-only](specs-archive/2026-10-14/tests/mn5-readonly-inspection-matrix.md) conserva en `NOT RUN` los casos de aceptación formal del inspector porque el smoke anterior no cubre todos los escenarios ni constituye aprobación institucional. El checkout implementa drivers local/native, SFTP y mock con límites de lectura; `build_read_only_inspector` exige habilitación explícita y no hace fallback entre perfiles. Los casos mutadores se prueban únicamente en un laboratorio aislado y nunca sobre datos reales.
+Los casos formales de aceptación del inspector siguen pendientes de aprobación institucional porque el smoke anterior no cubre todos los escenarios ni sustituye una auditoría completa. El checkout implementa drivers local/native, SFTP y mock con límites de lectura; `build_read_only_inspector` exige habilitación explícita y no hace fallback entre perfiles. Los casos mutadores se prueban únicamente en un laboratorio aislado y nunca sobre datos reales.
 
 ## Próximo límite de implementación
 
-Antes de activar cualquier conexión real, el equipo debe aprobar el change `0009` y resolver los ADR de transporte, credenciales, perímetro GPFS y hosting BSC. La implementación debe mantener dos interfaces separadas:
+Antes de activar cualquier conexión productiva, el equipo debe completar la revisión de transporte, credenciales, perímetro GPFS y hosting BSC. La implementación mantiene dos interfaces separadas:
 
 1. `ReadOnlyMN5Inspector` para listar, consultar metadata y leer previews acotados de archivos existentes; `build_read_only_inspector` selecciona explícitamente el driver `mock`, `ssh_sftp` o `native`.
 2. `HPCClient` para ejecución científica, estado y cancelación de jobs, con permisos y aceptación independientes.
 
-Este documento no autoriza jobs ni inspección remota; solo registra el perfil recibido y el límite actual del producto. El código de transferencia SCP permanece desactivado por configuración hasta que exista autorización explícita y host key/secretos válidos.
+Este documento no autoriza jobs ni inspección remota; solo registra el perfil observado y el límite de evidencia histórica.
 
-## Referencias del plan
+## Referencias relacionadas
 
-- [Roadmap del producto](../ROADMAP.md)
-- [Contrato de inspección MN5 read-only](specs-archive/2026-10-14/contracts/mn5-readonly-inspection.md)
-- [Runbook de acceso read-only](specs-archive/2026-10-14/runbooks/mn5-readonly-access.md)
-- [Contrato HPC, manifests y caché](specs-archive/2026-10-14/contracts/hpc-manifest-cache.md)
+- [Arquitectura](architecture.md)
+- [Runbook de operaciones](operations-runbook.md)
+- [Modelo de amenazas de seguridad](security-threat-model.md)
 - [Inventario del código de stages observado en MN5](mn5-stage-code-inventory.md)
-- [Decisiones abiertas](specs-archive/2026-10-14/DECISIONS.md)
+- [Importación histórica MN5](mn5-historical-import.md)

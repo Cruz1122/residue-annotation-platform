@@ -5,18 +5,18 @@
 **Audiencia:** desarrollo, operación y revisión científica  
 **Fuente observada:** `/gpfs/projects/bsc08/bsc001997/vcfs_1000geno/hilo_integrado_anotacion`
 
-Este documento complementa la especificación del producto con el estado que realmente tiene el pipeline desplegado en MN5. No describe una implementación local del producto web: el checkout de este repositorio contiene un scaffold FastAPI/Astro sin datos científicos de producto, mientras que el directorio remoto contiene el pipeline científico Python que se debe integrar.
+Este documento registra la inspección de solo lectura realizada el 2026-10-10 sobre el pipeline científico Python desplegado en MN5, usada como referencia técnica para la integración con la plataforma web descrita en [Arquitectura](architecture.md).
 
 ## Cómo se obtuvo la evidencia
 
-La inspección se realizó después de activar la VPN del host y autenticar por SFTP usando el perfil corregido:
+La inspección se realizó después de activar la VPN del host y autenticar por SFTP usando la cuenta autorizada:
 
 | Elemento | Valor | Estado |
 | --- | --- | --- |
 | Gateway VPN | `gw.bsc.es:443` | Verificado; interfaz `ppp0` activa durante la sesión |
-| Usuario VPN | `mmenaca` | Verificado como perfil de conexión; el secreto no se documenta |
+| Usuario VPN | `<usuario-vpn>` | Verificado como perfil de conexión; el secreto no se documenta |
 | Host de login | `glogin4.bsc.es:22` | Verificado; resuelve y acepta TCP/22 por la VPN |
-| Usuario SSH | `bsc001997` | Verificado; autenticación SFTP exitosa |
+| Usuario SSH | `<usuario-mn5>` | Verificado; autenticación SFTP exitosa |
 | Transporte | SFTP, sin shell remota | Verificado |
 | Host key | ED25519 `SHA256:c3d+hIywoqNHYQlYsmXFisK3wPXiPoGNS/V5NYFsvlQ` | Coincide con `~/.ssh/known_hosts` |
 | Operaciones | `pwd`, listados y lecturas acotadas | Verificado |
@@ -29,7 +29,7 @@ La autoridad de cada afirmación es, en este orden:
 
 1. `stages/<stage>/stage.py`, `contract.py`, `config.py`, `core.py` y `orchestration/` observados remotamente.
 2. Tests y documentación `docs/` observados remotamente.
-3. El roadmap y las specs del checkout local, que expresan el objetivo de integración.
+3. La documentación de arquitectura local (`docs/architecture.md`), que expresa la integración implementada en la plataforma.
 
 La presencia de un contrato, test o wrapper no demuestra que una corrida científica concreta haya terminado correctamente. La ejecución real y los valores producidos siguen sin verificarse.
 
@@ -199,18 +199,18 @@ El perfil que debe quedar en el entorno local ignorado por Git es:
 ```dotenv
 HPC_VPN_HOST=gw.bsc.es
 HPC_VPN_PORT=443
-HPC_VPN_USERNAME=mmenaca
+HPC_VPN_USERNAME=<usuario-vpn>
 HPC_VPN_REQUIRED=true
 HPC_SSH_HOST=glogin4.bsc.es
 HPC_SSH_PORT=22
-HPC_SSH_USERNAME=bsc001997
+HPC_SSH_USERNAME=<usuario-mn5>
 HPC_SSH_AUTH_METHOD=password
 HPC_SSH_PASSWORD_FILE=/run/secrets/hpc_ssh_password
 HPC_VPN_PASSWORD_FILE=/run/secrets/hpc_vpn_password
 HPC_POLL_INTERVAL_SECONDS=30
 ```
 
-El archivo [`.env.example`](../.env.example) conserva los perfiles remotos deshabilitados; `compose.ssh.yml` recibe los hosts y archivos de secreto sólo desde el entorno local. `.env` no se versiona y no debe contener el contenido de ninguna contraseña.
+El archivo [`.env.example`](../.env.example) conserva los perfiles remotos deshabilitados; el perfil `vpn` de [`compose.yml`](../compose.yml) recibe los hosts y archivos de secreto sólo desde el entorno local. `.env` no se versiona y no debe contener el contenido de ninguna contraseña.
 
 ### 2. P07 tiene una divergencia de fuente de verdad
 
@@ -287,4 +287,4 @@ Las rutas son relativas a la raíz MN5 indicada al inicio:
 - `docs/stages/<stage>.md`: explicación operativa y limitaciones de cada etapa.
 - `tests/orchestration/` y `tests/<stage>/`: contratos, reglas y smoke tests disponibles.
 
-El estado de conectividad y el vínculo con el roadmap local están en [`mn5-current-state.md`](mn5-current-state.md). La aceptación histórica de HPC y la implementación web siguen en estado parcial/pendiente en [`0009 acceptance`](specs-archive/2026-10-14/changes/0009-hpc-gpfs/acceptance.md) y [`0010 acceptance`](specs-archive/2026-10-14/changes/0010-scientific-integration/acceptance.md). El contrato funcional activo está en [`02 — Ejecución científica`](../specs/02-ejecucion-cientifica.md).
+El estado de conectividad y las fronteras de integración están documentados en [Estado actual de MN5](mn5-current-state.md), [Arquitectura](architecture.md) y [Modelo de amenazas](security-threat-model.md).

@@ -1,13 +1,15 @@
-# Operations runbook
+# Runbook de operaciones
 
-This runbook covers the local application boundary and the hand-off to an
-approved BSC/MN5 operator. It does not turn Docker Compose into a production
-Slurm deployment, and it never treats an offline adapter as scientific
-evidence.
+**Estado:** Verificado contra el stack actual  
+**Audiencia:** Operación, despliegue y soporte
 
-## Health and correlation
+Este runbook cubre la operación local de la aplicación y el traspaso (*hand-off*) hacia un operador autorizado de BSC/MN5. No convierte a Docker Compose en un despliegue productivo de Slurm ni trata un adaptador offline como evidencia científica. Para la topología de servicios y componentes, ver [Arquitectura](architecture.md).
 
-The liveness and database readiness checks are:
+---
+
+## Salud, correlación y métricas
+
+Checks de *liveness*, disponibilidad de PostgreSQL y métricas Prometheus:
 
 ```bash
 curl --fail-with-body http://localhost:8742/api/v1/health
@@ -15,35 +17,17 @@ curl --fail-with-body http://localhost:8742/api/v1/health/db
 curl --fail-with-body http://localhost:8742/api/v1/metrics
 ```
 
-The worker emits JSON `worker_event` records with `run_id`, `stage_id`, and,
-when a remote stage exists, `job_id`. Error text is deliberately omitted from
-these correlation records; the durable stage fields retain the sanitized
-`error_code`/`error_message`. The metrics endpoint contains process counters
-plus PostgreSQL-backed aggregate gauges for run status, stage/status, active
-slots, and database availability. It exposes only bounded status/stage labels,
-never run or job identifiers, so the API process reports work observed by a
-separate worker process as well.
+El worker emite registros JSON `worker_event` con `run_id`, `stage_id` y, cuando existe una etapa remota, `job_id`. El texto de error se omite deliberadamente de esos eventos de correlación; los campos persistidos de la etapa conservan `error_code` y `error_message` sanitizados.
 
-A VPN or SFTP outage is a remote-availability event. It must not be converted
-into a Slurm job failure or trigger an automatic resubmission. The next worker
-poll reconciles the accepted job after connectivity returns.
+El endpoint `/api/v1/metrics` expone contadores de proceso y *gauges* agregados desde PostgreSQL (estado de runs, stage/estado, slots activos y disponibilidad de base de datos) usando únicamente etiquetas acotadas de estado/stage, nunca identificadores de corrida ni de job.
 
-The executor preserves that boundary explicitly: transport failures while
-polling an accepted job or ingesting its result leave the stage retryable and
-do not create `remote_result_invalid` or a `StageResult`. A malformed marker,
-manifest, provenance record, hash, size, or annotation table remains a
-deterministic result-validation failure and is recorded as such. This does not
-replace a real VPN/Slurm outage drill; the local regression tests cover the
-state-preservation contract only.
+Una caída de VPN o SFTP es un evento de indisponibilidad remota: no se convierte en un fallo científico de Slurm ni dispara un reenvío automático. El siguiente poll del worker reconcilia el job aceptado en cuanto vuelve la conectividad. Los errores de transporte al consultar o ingerir dejan la etapa reintentable sin generar `remote_result_invalid` ni un `StageResult`; en cambio, un marcador `DONE`, manifest, provenance, hash, tamaño o tabla de anotación inválidos sí se registran como error determinista de validación.
 
-### Prometheus and alerting hand-off
+### Integración con Prometheus y alertas
 
-The optional rule file at
-`infra/monitoring/prometheus-rules.yml` consumes the stable metric names from
-`/api/v1/metrics` and covers a missing scrape target, loss of database-backed
-state visibility, and a sustained ready-stage backlog. It contains no
-credentials, filesystem paths, or user/run identifiers. Configure the approved
-Prometheus deployment with a scrape job such as:
+El archivo opcional [`infra/monitoring/prometheus-rules.yml`](../infra/monitoring/prometheus-rules.yml) consume los nombres estables de métricas de `/api/v1/metrics` y cubre caída del target de scrape, pérdida de visibilidad respaldada en PostgreSQL y acumulación sostenida de etapas en estado `ready`. No contiene credenciales, rutas de filesystem ni identificadores de usuario o corrida.
+
+Ejemplo de configuración de scrape en un Prometheus aprobado:
 
 ```yaml
 scrape_configs:
@@ -55,91 +39,60 @@ rule_files:
   - /etc/prometheus/rules/prometheus-rules.yml
 ```
 
-The repository deliberately does not start Prometheus or Alertmanager in the
-application Compose profiles: their host, retention, receiver, and paging
-policy require an approved deployment decision. Until that hand-off is made,
-the rules are a validated configuration artifact, not evidence that alerts are
-delivered.
+El repositorio no levanta Prometheus ni Alertmanager dentro de [`compose.yml`](../compose.yml): su host, retención y política de notificación requieren una decisión de despliegue aprobada.
 
-### Remote result artifacts
+### Artefactos de resultados remotos
 
-The MN5 pipeline may publish either regular files or directory artifacts. A
-regular file is transferred only when its manifest size and SHA-256 match; the
-native adapter opens it descriptor-relative with `O_NOFOLLOW` and compares
-descriptor metadata before and after the read. A directory artifact is
-traversed through the confined SFTP/native adapter; the native adapter uses
-the same descriptor-relative no-follow boundary, while SFTP validates stable
-entry metadata and fails closed when a tree changes during traversal.
-Both reject symlinks and special files, create a deterministic `.tar` archive,
-and apply both limits below before the artifact is published:
+El pipeline de MN5 puede publicar archivos regulares o directorios:
+
+- **Archivo regular:** solo se transfiere cuando tamaño y SHA-256 coinciden con el manifest. El adaptador nativo lo abre de forma relativa a descriptor con `O_NOFOLLOW` y compara metadatos antes y después de leer.
+- **Directorio:** se recorre mediante el adaptador confinado SFTP/native (el nativo usa `O_NOFOLLOW` relativo a descriptor; SFTP valida metadatos estables y falla cerrado si el árbol cambia durante el recorrido). Ambos rechazan symlinks y archivos especiales, crean un archivo determinista y aplican los límites configurados antes de publicar:
 
 ```text
-HPC_MAX_RESULT_BYTES       maximum bytes for each downloaded result/archive
-HPC_MAX_ARTIFACT_ENTRIES   maximum files and directories in one archive
+HPC_MAX_RESULT_BYTES       bytes máximos por resultado/archivo descargado
+HPC_MAX_ARTIFACT_ENTRIES   máximo de archivos y directorios por archivo empaquetado
 ```
 
-The default entry limit is `10000`. Lower it for a constrained deployment when
-the stage contracts permit it; increasing it does not make an unapproved
-scientific output safe to publish. Directory artifacts have no producer-side
-file hash in the observed `stage-result-v1` contract, so the backend records a
-local archive hash. The `variant_dir` artifact uses `application/zip`; other
-directory artifacts keep `application/x-tar` for compatibility with their
-existing consumers.
-External annotation paths are rejected until MN5 supplies the same bound
-integrity record for them; ordinary annotation tables must remain inside the
-stage result directory. The result tree must be immutable after `DONE`; SFTP
-does not provide an atomic `openat` equivalent, so that infrastructure
-guarantee is part of the authorized deployment gate.
-This is an integration boundary, not a substitute for a real authorized stage
-smoke on MN5.
+El límite por defecto es `10000` entradas. Los artefactos de directorio no tienen hash de archivo en el contrato remoto `stage-result-v1`, por lo que el backend registra un hash del paquete local (`application/zip` para `variant_dir`; `application/x-tar` para el resto de directorios). Las rutas externas de anotación se rechazan mientras MN5 no provea el mismo registro de integridad vinculante; el árbol remoto debe permanecer inmutable tras `DONE`.
 
-## Backup and restore
+---
 
-`scripts/backup_restore.py` creates a custom-format PostgreSQL dump and an
-artifact inventory. To make a self-contained drill bundle, include the
-artifact snapshot explicitly:
+## Backup y restore
+
+[`scripts/backup_restore.py`](../scripts/backup_restore.py) crea un dump en formato custom de PostgreSQL y un inventario de artefactos. Para generar un paquete autocontenido de respaldo/simulacro, incluí explícitamente `--copy-artifacts`:
 
 ```bash
-DATABASE_URL=postgresql+psycopg://... python scripts/backup_restore.py backup --artifact-root /path/to/artifacts --output /path/to/new/backup-bundle --copy-artifacts
-python scripts/backup_restore.py verify --bundle /path/to/backup-bundle
+DATABASE_URL=postgresql+psycopg://... \
+  python3 scripts/backup_restore.py backup \
+  --artifact-root /ruta/a/artifacts \
+  --output /ruta/a/nuevo/backup-bundle \
+  --copy-artifacts
+
+python3 scripts/backup_restore.py verify --bundle /ruta/a/nuevo/backup-bundle
 ```
 
-The database URL is read from the environment and is never written to the
-manifest or printed. The bundle records hashes and relative artifact names,
-not GPFS paths for public consumption. A reference-only bundle is still
-useful for a storage-provider snapshot, but it cannot be restored by this
-script until an artifact snapshot is present.
+`DATABASE_URL` se lee solo del entorno y nunca se imprime ni se escribe en el manifest. El bundle guarda hashes y nombres relativos de artefactos, nunca rutas GPFS.
 
-Artifact and upload downloads verify size and SHA-256 before opening the HTTP
-stream and then stream that same open descriptor. This keeps a path replacement
-between verification and response delivery from bypassing the recorded
-integrity check; Linux uses `O_NOFOLLOW` for the final file component.
+Al servir descargas de artefactos y uploads, la API verifica tamaño y SHA-256 antes de abrir el stream HTTP y transmite ese mismo descriptor abierto (con `O_NOFOLLOW` en Linux para el componente final), evitando sustituciones de ruta entre validación y envío.
 
-Restore only into an isolated PostgreSQL database and an empty artifact
-directory that have been selected by the operator:
+Restaurá únicamente sobre una base PostgreSQL aislada y un directorio de artefactos vacío seleccionados por el operador:
 
 ```bash
-DATABASE_URL=postgresql+psycopg://... python scripts/backup_restore.py restore --bundle /path/to/backup-bundle --artifact-root /path/to/empty/restore-artifacts --confirm RESTORE
+DATABASE_URL=postgresql+psycopg://... \
+  python3 scripts/backup_restore.py restore \
+  --bundle /ruta/a/nuevo/backup-bundle \
+  --artifact-root /ruta/a/directorio-vacio \
+  --confirm RESTORE
 ```
 
-The explicit confirmation is intentional: `pg_restore --clean --if-exists`
-changes the target database. A production restore requires an approved
-maintenance window, a separate target check, application quiescence, and a
-post-restore health/readability check before traffic is pointed at it.
+La confirmación explícita es obligatoria porque `pg_restore --clean --if-exists` modifica la base destino. En producción exige ventana de mantenimiento aprobada, detención de escrituras y verificación posterior de salud y lectura antes de restaurar tráfico.
 
-### One-time artifact-volume migration to the non-root worker
+### Migración única de permisos del volumen `residue-artifacts` (worker no-root)
 
-The current worker runs as the configured host UID/GID and uses the image's
-`app` group (`999:999`) for the artifact volume. A named volume created by a
-previous release may contain files owned by the old root worker, so migrate it
-once before enabling the non-root `worker-vpn` profile. This operation changes
-ownership and group-write bits only; it does not delete or rewrite artifact
-contents.
+Los workers actuales corren con el UID/GID configurado (`HPC_WORKER_UID:HPC_APP_GID`) y comparten el grupo `app` (`999`) con el backend. Si un volumen nombrado fue creado por una versión anterior donde el worker corría como `root`, ejecutá esta migración una sola vez (solo ajusta dueño y permisos de grupo, no borra ni reescribe contenidos):
 
-First stop new submissions and take/verify the backup bundle above. Then run
-the explicit maintenance container below from the repository root. It uses
-temporary `CHOWN`/`FOWNER` capabilities only for this migration; the normal
-worker keeps `cap_drop: ALL` and receives no such capabilities:
+1. Detené envíos nuevos y tomá/verificá un backup con el comando anterior.
+2. Ejecutá el contenedor temporal de mantenimiento desde la raíz del repo (`CHOWN`/`FOWNER` solo existen durante esta orden; el worker normal mantiene `cap_drop: ALL`):
 
 ```bash
 docker compose --profile vpn run --rm --no-deps \
@@ -152,46 +105,28 @@ docker compose --profile vpn run --rm --no-deps \
   '
 ```
 
-Verify that the artifact root and a representative existing artifact are
-readable/writable by the configured non-root worker before restarting the
-profile. For a new volume, the image initializes `/app/data/artifacts` with
-`999:999` and mode `2770` (setgid), so descendants inherit the shared app
-group and this migration is not required. If the host
-secret files are owned by a different UID, set `HPC_WORKER_UID` to that owner
-before starting the VPN profile; the worker uses `HPC_APP_GID` for the shared
-artifact volume. Do not loosen
-their `0600` mode.
+En un volumen nuevo la imagen inicializa `/app/data/artifacts` con `999:999` y modo `2770` (setgid), por lo que esta migración no es necesaria. Si los archivos de secretos en el host pertenecen a otro UID, ajustá `HPC_WORKER_UID` a ese propietario sin relajar el modo `0600`. En el perfil `mn5`, conservá `HPC_NATIVE_GID` como grupo primario del clúster y verificá que `/app/data/artifacts` mantenga el bit setgid (`stat -c '%A %G %n' /app/data/artifacts`).
 
-For the native MN5 profile, keep `HPC_NATIVE_GID` as the cluster account's
-primary group and set `HPC_APP_GID` to the backend image group. Compose adds
-that group as a supplemental group to `worker-mn5`; verify the artifact root
-retains its setgid bit (`stat -c '%A %G %n' /app/data/artifacts`) after a
-volume migration.
+---
 
-## Controlled deployment and rollback
+## Despliegue controlado y rollback
 
-Before a rollout, record the image/source revision, run the local quality
-gates, render the Compose configuration, and apply migrations as a separate
-step. The service order is `db → migrate → backend/worker → frontend`; a
-migration failure must stop the rollout.
+Antes de cada rollout registrá la revisión de código/imagen, corré los checks locales, validá la configuración de Compose y aplicá las migraciones como paso separado. El orden de arranque es `db → migrate → backend/worker → frontend`; cualquier fallo de migración debe detener el despliegue.
+
+### Perfil `vpn` (estación de trabajo)
 
 ```bash
 docker compose config --services
-docker compose -f compose.yml config
+docker compose -f compose.yml config --quiet
 docker compose up -d db
 docker compose run --rm migrate
 docker compose --profile vpn up -d backend worker-vpn-snapshots worker-vpn worker-vpn-executor frontend
 curl --fail-with-body http://localhost:8742/api/v1/health/db
 ```
 
-`worker-vpn-snapshots` refreshes remote stage state without waiting for artifact
-downloads. `worker-vpn` reads and publishes verified MN5 results in read-only
-mode; `worker-vpn-executor` handles ordinary application runs. Deploy the two
-tracking workers together so live stage progress continues while large PDBs
-and other result files are being published.
+Desplegá juntos `worker-vpn-snapshots` (estados de etapa en vivo) y `worker-vpn` (publicación de artefactos externos en solo lectura) junto con `worker-vpn-executor` (corridas normales de usuario) para que descargas pesadas no bloqueen el avance de snapshots.
 
-For an approved native deployment on a MareNostrum host, use the native
-profile instead of the VPN worker:
+### Perfil `mn5` (host autorizado en MareNostrum)
 
 ```bash
 COMPOSE_PROFILES=mn5 docker compose up -d db
@@ -199,48 +134,21 @@ COMPOSE_PROFILES=mn5 docker compose run --rm migrate
 COMPOSE_PROFILES=mn5 docker compose up -d backend worker-mn5 frontend
 ```
 
-The `vpn` profile is the workstation path: the VPN container owns the PPP
-interface and `worker-vpn` shares only that network namespace. The `mn5`
-profile is the direct-host path: `worker-mn5` runs with the host's Slurm and
-GPFS integration and does not start a VPN or SSH client.
+El 2026-10-14 se verificó un smoke de arranque local con el perfil `vpn` (sin crear corridas ni enviar jobs Slurm): `vpn` reportó `healthy` (`Tunnel is up and running`), el worker quedó `running`, `/api/v1/health` y `/api/v1/health/db` devolvieron `{"status":"ok"}` y el frontend respondió HTTP 200. Esto valida el arranque y transporte locales, no un envío científico autorizado.
 
-On 2026-10-14, the configured workstation profile was also smoke-tested with
-the actual local Compose stack, without creating a run or submitting a Slurm
-job: `vpn` reported `healthy`, `worker-vpn` remained `running`, the backend
-health and database-readiness endpoints returned `{"status":"ok"}`, and the
-frontend returned HTTP 200. The VPN log reached `Tunnel is up and running`.
-This proves automatic local startup and transport health only; it is not
-evidence of an authorized scientific submit, poll, or result publication.
+### Política de rollback
 
-Rollback is a deployment decision, not a blind database downgrade. First stop
-new submissions, preserve active-run state, and determine whether the release
-changed schema or scientific contracts. Restore the last compatible image and
-use a tested database/artifact recovery plan; do not delete active runs or
-remote result directories as part of a routine rollback.
+El rollback es una decisión operativa, no un downgrade ciego de base de datos:
 
-## MN5 hand-off
+1. Detené nuevos envíos y preservá el estado de corridas activas.
+2. Evaluá si la versión modificó esquema PostgreSQL o contratos científicos.
+3. Restaurá la última imagen compatible y aplicá un plan probado de recuperación de DB/artefactos; nunca borres corridas activas ni directorios remotos de resultados en un rollback rutinario.
 
-The host VPN is established outside FastAPI. The read-only inspection path is
-limited to the configured project root and uses SFTP with a verified
-`known_hosts` file. It may list/stat/read previews but cannot submit, cancel,
-write, rename, or execute remote commands. Slurm submit/status/cancel is a
-separate `HPCClient` boundary and requires independent BSC authorization.
+---
 
-Read previews are deliberately narrower than metadata inspection. Only
-scientific/text suffixes (`.pdb`, `.cif`, `.mmcif`, `.tsv`, `.csv`, `.json`,
-`.fasta`, `.fa`, `.faa`, `.txt`, `.log`, `.md`) are accepted; dotfiles,
-secret-like names, binary files, special files, symlinks, traversal, backslash,
-percent-encoded, control-character, and duplicated-separator paths are
-rejected before any remote file is opened. Directory listings are non-recursive
-and bounded by `MN5_MAX_ENTRIES`; previews are bounded by
-`MN5_MAX_PREVIEW_BYTES`. The VPN campaign tracker uses a bounded 2 MiB cap for
-verified small result files, including PDB and mmCIF structures; tune it through
-`MN5_EXTERNAL_ARTIFACT_MAX_BYTES` only when a reviewed manifest needs a larger
-file. The tracker processes 16 executions per pass so artifact downloads do not
-block progress snapshots for the entire imported campaign.
+## Traspaso operativo a MareNostrum 5
 
-For Windows development, validate the host VPN route and whether Docker/WSL2
-can reach the approved SSH endpoint before enabling the SSH Compose overlay.
-If the VPN route is unavailable from the container, report a preflight block;
-do not infer a failed scientific job and do not copy a personal password into
-the container image or CI.
+- La VPN se mantiene fuera de FastAPI. El inspector de solo lectura (`ReadOnlyMN5Inspector`) queda confinado a la raíz configurada del proyecto usando SFTP con `known_hosts` verificado: solo permite listar, consultar metadatos (`stat`) y leer previews acotados, nunca ejecutar shell ni mutar archivos.
+- Las lecturas de preview aceptan únicamente extensiones científicas/texto permitidas (`.pdb`, `.cif`, `.mmcif`, `.tsv`, `.csv`, `.json`, `.fasta`, `.fa`, `.faa`, `.txt`, `.log`, `.md`) y rechazan dotfiles, nombres tipo secreto, binarios, symlinks, traversal o caracteres de control antes de abrir ningún archivo remoto.
+- Los listados son no recursivos (`MN5_MAX_ENTRIES`) y los previews están acotados (`MN5_MAX_PREVIEW_BYTES`). El tracker de campaña usa un tope de 2 MiB por archivo pequeño verificado (`MN5_EXTERNAL_ARTIFACT_MAX_BYTES`) y procesa lotes acotados (`16` por defecto) para no bloquear los snapshots de progreso.
+- En desarrollo sobre Windows/WSL2, validá que la ruta VPN del host sea alcanzable desde Docker/WSL2 antes de activar el perfil SSH; si la ruta no está disponible, reportá bloqueo de preflight sin inferir fallo científico ni copiar contraseñas personales en imágenes o CI.

@@ -1,7 +1,7 @@
 # Importación histórica MN5 de APOE/P02649
 
 **Fecha de validación:** 2026-10-18/19
-**Cuenta de destino:** `jccpyt@gmail.com`
+**Cuenta de destino:** `<cuenta-propietaria>` (cuenta verificada en el entorno local)
 **Estado:** importación completada en PostgreSQL; contratos, integridad, API y
   vistas principales validados.
 **Naturaleza:** publicación histórica de resultados ya ejecutados; no vuelve a
@@ -9,7 +9,7 @@
 
 Este documento describe cómo se proyectó la corrida real de MN5 al modelo
 durable de la plataforma. La inspección de MN5 se realizó mediante el límite
-read-only documentado en `docs/mn5-current-state.md`: no se abrió shell remoto,
+read-only documentado en [Estado actual de MN5](mn5-current-state.md): no se abrió shell remoto,
 no se enviaron jobs y no se modificó el filesystem de MN5.
 
 ## Resultado publicado
@@ -18,11 +18,11 @@ La importación quedó asociada al usuario y proyecto de la cuenta indicada:
 
 | Elemento | Valor verificado |
 | --- | --- |
-| Usuario | `jccpyt@gmail.com` |
+| Usuario | `<cuenta-propietaria>` |
 | Secuencia científica | `P02649` / `APOE` / Homo sapiens |
 | Longitud | 317 residuos |
 | SHA-256 de secuencia | `eddd8b84fbb094df0b4067ca1d0b9b137ddaee4f8b3a548fcff5152e92a4dd4b` |
-| Proteína local deduplicada | `aea47aa4-be96-439a-b651-5cb22c0594b4` |
+| Proteína local deduplicada | `<protein-uuid-local>` |
 | Corridas importadas | 4: una CPU completa y tres corridas DDG |
 | Estados finales | `success` en las cuatro corridas |
 | Filas por stage | 317, con cobertura de posiciones 1..317 |

@@ -69,6 +69,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/secret_scan.py
+      - run: python scripts/validate_repo.py
+
 
   compose:
     runs-on: ubuntu-latest
