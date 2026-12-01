@@ -708,7 +708,7 @@ function ComparisonStructurePanel({
             if (disposed || viewerRef.current !== viewer) return;
             await applyTheme();
             canvas3d?.requestResize?.();
-            await waitForCanvasDraw(canvas3d, { signal: renderController.signal, requireNewDraw: true });
+            await waitForCanvasDraw(canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
             if (disposed || viewerRef.current !== viewer) return;
             appliedMappedSelectionSignatureRef.current = selection.signature;
             focusVisibleStructure();
@@ -730,7 +730,7 @@ function ComparisonStructurePanel({
         if (disposed) return disposeViewer(viewer);
         if (!appliedMappedSelectionSignatureRef.current) {
           canvas3d?.requestResize?.();
-          await waitForCanvasDraw(canvas3d, { signal: renderController.signal, requireNewDraw: true });
+          await waitForCanvasDraw(canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
           if (disposed) return disposeViewer(viewer);
           focusVisibleStructure();
         }
@@ -785,7 +785,7 @@ function ComparisonStructurePanel({
           disposeViewer(viewer);
           return;
         }
-        await waitForCanvasDraw(canvas3d, { signal: renderController.signal, requireNewDraw: true });
+        await waitForCanvasDraw(canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return disposeViewer(viewer);
 
         subscription = viewer.subscribe(viewer.plugin.behaviors.interaction.click, (event) => {

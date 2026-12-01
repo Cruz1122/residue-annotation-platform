@@ -355,7 +355,7 @@ function TopologyStructure({
           });
           if (position !== null) onPickRef.current(position);
         });
-        await waitForCanvasDraw(canvas3d, { signal: renderController.signal });
+        await waitForCanvasDraw(canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return disposeViewer();
         if (!disposed) setViewerState('ready');
       } catch (error) {

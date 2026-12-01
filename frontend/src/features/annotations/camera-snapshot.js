@@ -60,3 +60,11 @@ export function captureCameraSnapshot(snapshot) {
     upZ: up.z,
   };
 }
+
+/** Replace a camera pose without continuing an earlier Mol* focus transition. */
+export function setCameraSnapshotImmediately(camera, snapshot) {
+  // Mol* keeps an active transition when setState(snapshot, 0) is called.
+  // Its public transition flag must be cleared before applying a synced pose.
+  if (camera.transition) camera.transition.inTransition = false;
+  camera.setState(snapshot, 0);
+}

@@ -614,7 +614,7 @@ function ComparisonStructure({ structureRequest, composition, mapping, sequence,
           });
           if (position !== null) onSelectRef.current(position);
         });
-        await waitForCanvasDraw(canvas, { signal: renderController.signal });
+        await waitForCanvasDraw(canvas, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return;
         setViewerState('ready');
       } catch (error) {

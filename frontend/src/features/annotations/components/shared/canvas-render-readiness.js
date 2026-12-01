@@ -1,4 +1,4 @@
-const DEFAULT_RENDER_TIMEOUT_MS = 120_000;
+const DEFAULT_RENDER_TIMEOUT_MS = 30_000;
 
 function structureIsCommitted(canvas3d) {
   return (canvas3d?.boundingSphereVisible?.radius ?? 0) > 0
@@ -9,12 +9,13 @@ function structureIsVisible(canvas3d) {
   return (canvas3d?.boundingSphereVisible?.radius ?? 0) > 0;
 }
 
-/** Wait until Mol* has committed and drawn a molecular structure at least once. */
+/** Wait until Mol* commits a visible structure and, by default, draws it at least once. */
 export function waitForCanvasDraw(canvas3d, {
   signal,
   timeoutMs = DEFAULT_RENDER_TIMEOUT_MS,
   requireNewDraw = false,
   drawBaseline,
+  allowCommittedStructure = false,
 } = {}) {
   if (signal?.aborted) return Promise.resolve();
   if (!canvas3d?.didDraw?.subscribe || !canvas3d?.commitQueueSize || !canvas3d?.boundingSphereVisible) {
@@ -39,10 +40,15 @@ export function waitForCanvasDraw(canvas3d, {
       finish(new Error('Mol* no alcanzó a dibujar la estructura publicada.'));
     }, timeoutMs);
 
+    // Mol* can finish committing after its last draw/queue notification.
+    // Recheck readiness without requiring an unrelated camera interaction.
+    const readinessPoll = setInterval(checkReady, 50);
+
     function finish(error) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      clearInterval(readinessPoll);
       didDrawSubscription?.unsubscribe?.();
       commitQueueSubscription?.unsubscribe?.();
       signal?.removeEventListener?.('abort', abort);
@@ -51,7 +57,7 @@ export function waitForCanvasDraw(canvas3d, {
     }
 
     function checkReady() {
-      if (sawDraw && structureIsCommitted(canvas3d)) finish();
+      if (structureIsCommitted(canvas3d) && (sawDraw || allowCommittedStructure)) finish();
     }
 
     function abort() {

@@ -295,7 +295,7 @@ export default function BioEmuStructure({
         viewer.plugin.canvas3d?.requestResize?.();
         if (Number.isInteger(selectionRef.current)) selectPosition(selectionRef.current, true);
         else viewer.plugin.managers.camera.reset?.(undefined, 180, FOCUS_OPTIONS);
-        await waitForCanvasDraw(viewer.plugin.canvas3d, { signal: renderController.signal });
+        await waitForCanvasDraw(viewer.plugin.canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return;
         if (trajectoryReadyPayload) onReadyRef.current?.(trajectoryReadyPayload);
         setViewerState(trajectoryError

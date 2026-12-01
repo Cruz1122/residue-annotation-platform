@@ -221,7 +221,7 @@ function StructureViewport({ structure, structureMapping, selectedPositions, gen
 
         viewer.plugin.canvas3d?.setProps(getZoomOptimizedCanvas3dProps());
         await viewer.loadStructureFromUrl(url, structure.format, false, { label: structure.label });
-        await waitForCanvasDraw(viewer.plugin.canvas3d, { signal: renderController.signal });
+        await waitForCanvasDraw(viewer.plugin.canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return disposeViewer();
         if (!disposed) setState('ready');
       } catch {

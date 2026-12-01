@@ -1120,7 +1120,7 @@ export default function ProteinViewer({ proteinId, analysis = 'topology' }) {
           themeNamesRef.current[themeMode] = name;
         }
         await applyTheme(mode);
-        await waitForCanvasDraw(viewer.plugin.canvas3d, { signal: renderController.signal });
+        await waitForCanvasDraw(viewer.plugin.canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return;
         subscription = viewer.subscribe(viewer.plugin.behaviors.interaction.click, (event) => {
           const loci = event?.current?.loci;

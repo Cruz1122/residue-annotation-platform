@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { captureCameraSnapshot, sameCameraSnapshot } from './camera-snapshot.js';
+import { captureCameraSnapshot, sameCameraSnapshot, setCameraSnapshotImmediately } from './camera-snapshot.js';
 
 function cameraSnapshot(overrides = {}) {
   return {
@@ -52,4 +52,18 @@ test('matches the previous JSON signature behavior for non-finite camera values'
   const previous = captureCameraSnapshot(cameraSnapshot({ position: [Number.NaN, Number.POSITIVE_INFINITY, 0] }));
   const next = cameraSnapshot({ position: [null, undefined, 0] });
   assert.equal(sameCameraSnapshot(next, previous), true);
+});
+
+
+test('replaces a synchronized camera pose without continuing a previous focus transition', () => {
+  const snapshot = cameraSnapshot();
+  const camera = {
+    transition: { inTransition: true },
+    setState(next, duration) {
+      assert.equal(this.transition.inTransition, false);
+      assert.equal(duration, 0);
+      assert.equal(next, snapshot);
+    },
+  };
+  setCameraSnapshotImmediately(camera, snapshot);
 });

@@ -103,6 +103,25 @@ test('does not treat a pre-load draw as evidence that the replacement structure 
   assert.equal(settled, true);
 });
 
+test('accepts the current committed structure after a blank clear frame without waiting for another draw', async () => {
+  const canvas = canvasFixture();
+  canvas.didDraw.value = 12;
+  const drawBaseline = canvas.didDraw.value;
+  const waiting = waitForCanvasDraw(canvas, {
+    timeoutMs: 1000,
+    drawBaseline,
+    allowCommittedStructure: true,
+  });
+
+  canvas.didDraw.next(13); // Empty canvas draw emitted by plugin.clear().
+  await Promise.resolve();
+  assert.equal(canvas.boundingSphereVisible.radius, 0);
+
+  canvas.boundingSphereVisible.radius = 8;
+  canvas.commitQueueSize.next(0);
+  await waiting;
+});
+
 test('does not report ready when Mol* draws before the structure is committed', async () => {
   const canvas = canvasFixture();
   let settled = false;
@@ -123,6 +142,17 @@ test('cleans up promptly when the viewer is disposed', async () => {
   const waiting = waitForCanvasDraw(canvas, { signal: controller.signal, timeoutMs: 1000 });
 
   controller.abort();
+  await waiting;
+  assert.equal(canvas.didDraw.observers.size, 0);
+  assert.equal(canvas.commitQueueSize.observers.size, 0);
+});
+
+
+test('observes a committed scene even when Mol* does not emit another draw or queue event', async () => {
+  const canvas = canvasFixture();
+  const waiting = waitForCanvasDraw(canvas, { timeoutMs: 1000, allowCommittedStructure: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  canvas.boundingSphereVisible.radius = 8;
   await waiting;
   assert.equal(canvas.didDraw.observers.size, 0);
   assert.equal(canvas.commitQueueSize.observers.size, 0);

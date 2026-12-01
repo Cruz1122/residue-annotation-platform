@@ -857,7 +857,7 @@ function ArpeggioStructure({
         window.addEventListener('resize', resizeListener);
 
         await installTheme();
-        await waitForCanvasDraw(canvas3d, { signal: renderController.signal });
+        await waitForCanvasDraw(canvas3d, { signal: renderController.signal, allowCommittedStructure: true });
         if (disposed) return;
         structureReadyRef.current = true;
         setStructureReady(true);

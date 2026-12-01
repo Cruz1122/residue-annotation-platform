@@ -13,7 +13,7 @@ import 'molstar/build/viewer/molstar.css';
 
 const PREVIEW_CANVAS_MARGIN = 5;
 const PREVIEW_STRUCTURE_PADDING = 0.3;
-const PREVIEW_SNAPSHOT_VERSION = 2;
+const PREVIEW_SNAPSHOT_VERSION = 3;
 
 function collectStructurePoints(viewer) {
   const structures = viewer?.plugin?.managers?.structure?.hierarchy?.current?.structures ?? [];
@@ -240,8 +240,11 @@ function enqueueSnapshotRender(render) {
 function snapshotCacheKey(run, structure) {
   const projectId = run?.configuration?.project_id ?? run?.project_id;
   const ownerId = run?.configuration?.owner_id ?? run?.owner_id;
-  if (!projectId && !ownerId) return '';
-  const scope = [projectId, ownerId].filter(Boolean).join(':');
+  const scope = [projectId, ownerId].filter(Boolean).join(':')
+    || run?.external_tracking?.base_protein_id
+    || run?.protein_id
+    || run?.external_tracking?.accession
+    || 'local';
   return `v${PREVIEW_SNAPSHOT_VERSION}:${scope}:${structure.id}`;
 }
 

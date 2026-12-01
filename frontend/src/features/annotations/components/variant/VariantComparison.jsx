@@ -19,7 +19,7 @@ import {
   loadAnalysisArtifactDetails,
   structureMappingFromArtifactRows,
 } from '@features/annotations/analysis-artifacts.js';
-import { captureCameraSnapshot, sameCameraSnapshot } from '@features/annotations/camera-snapshot.js';
+import { captureCameraSnapshot, sameCameraSnapshot, setCameraSnapshotImmediately } from '@features/annotations/camera-snapshot.js';
 import { isStructureArtifact, structureFormat } from '@features/annotations/structure-format.js';
 import { getZoomOptimizedCanvas3dProps } from '@features/annotations/zoom-rendering.js';
 import { waitForCanvasDraw } from '@features/annotations/components/shared/canvas-render-readiness.js';
@@ -339,8 +339,8 @@ function translateCameraSnapshot(snapshot, offset) {
 
 function updateCameraSyncOffsets(cameraSyncRef) {
   const sync = cameraSyncRef.current;
-  const referenceTarget = sync.cameras.get('first')?.getSnapshot?.()?.target;
-  const mutantTarget = sync.cameras.get('second')?.getSnapshot?.()?.target;
+  const referenceTarget = sync.anchors.get('first');
+  const mutantTarget = sync.anchors.get('second');
   if (!referenceTarget || !mutantTarget) return;
   const nextMutantOffset = Array.from(mutantTarget, (value, index) => Number(value) - Number(referenceTarget[index]));
   const currentMutantOffset = sync.cameraOffsets.get('second') ?? ZERO_CAMERA_OFFSET;
@@ -363,7 +363,8 @@ function requestCameraSync(cameraSyncRef, sourceId) {
   sync.frame = requestAnimationFrame(() => {
     sync.frame = null;
     const source = sync.cameras.get(sync.pendingSource);
-    if (!sync.enabled || performance.now() < sync.suspendUntil || !source) return;
+    if (!sync.enabled || performance.now() < sync.suspendUntil || !source
+      || !sync.cameras.has(sync.pendingSource === 'first' ? 'second' : 'first')) return;
     const snapshot = source.getSnapshot();
     const appliedSnapshot = sync.appliedSnapshots.get(sync.pendingSource);
     if (appliedSnapshot && sameCameraSnapshot(snapshot, appliedSnapshot)) return;
@@ -377,7 +378,7 @@ function requestCameraSync(cameraSyncRef, sourceId) {
       for (const [panelId, camera] of sync.cameras.entries()) {
         if (panelId === sync.pendingSource) continue;
         const targetOffset = sync.cameraOffsets.get(panelId) ?? ZERO_CAMERA_OFFSET;
-        camera.setState(translateCameraSnapshot(canonicalSnapshot, targetOffset), 0);
+        setCameraSnapshotImmediately(camera, translateCameraSnapshot(canonicalSnapshot, targetOffset));
         // Mol* can constrain the target camera to its own radiusMax. Keep
         // the actual applied state so its changed event is not echoed back.
         sync.appliedSnapshots.set(panelId, captureCameraSnapshot(camera.getSnapshot()));
@@ -391,6 +392,8 @@ function requestCameraSync(cameraSyncRef, sourceId) {
 function suspendCameraSync(cameraSyncRef, durationMs = CAMERA_SYNC_ACTION_GUARD_MS) {
   const sync = cameraSyncRef.current;
   sync.suspendUntil = Math.max(sync.suspendUntil, performance.now() + durationMs);
+  sync.postActionTimers?.forEach((timer) => window.clearTimeout(timer));
+  sync.postActionTimers = new Set();
   sync.lastSnapshot = null;
   sync.appliedSnapshots.clear();
   if (sync.frame !== null) {
@@ -404,7 +407,7 @@ function requestCameraSyncAfterAction(cameraSyncRef, sourceId, delayMs = CAMERA_
   sync.postActionTimers?.forEach((timer) => window.clearTimeout(timer));
   sync.postActionTimers = new Set();
 
-  const apply = (retry = 0) => {
+  const apply = () => {
     const sync = cameraSyncRef.current;
     const otherPanelId = sourceId === 'first' ? 'second' : 'first';
     if (!sync.enabled || !sync.cameras.has(sourceId) || !sync.cameras.has(otherPanelId)) return;
@@ -412,21 +415,14 @@ function requestCameraSyncAfterAction(cameraSyncRef, sourceId, delayMs = CAMERA_
     if (remaining > 0) {
       const timer = window.setTimeout(() => {
         sync.postActionTimers?.delete(timer);
-        apply(retry);
+        apply();
       }, remaining + 16);
       sync.postActionTimers?.add(timer);
       return;
     }
-    if (sourceId === 'first') updateCameraSyncOffsets(cameraSyncRef);
+    updateCameraSyncOffsets(cameraSyncRef);
     sync.lastSnapshot = null;
     requestCameraSync(cameraSyncRef, sourceId);
-    if (retry < 2) {
-      const timer = window.setTimeout(() => {
-        sync.postActionTimers?.delete(timer);
-        apply(retry + 1);
-      }, 220);
-      sync.postActionTimers?.add(timer);
-    }
   };
   const timer = window.setTimeout(() => {
     sync.postActionTimers?.delete(timer);
@@ -568,12 +564,12 @@ function VariantStructurePanel({
       themeSourceIdRef.current = sourceId;
       return;
     }
-    themeRevisionRef.current += 1;
-    const provider = createThemeProvider(`variant-comparison-${panelId}-${themeRevisionRef.current}`);
+    const themeRevision = ++themeRevisionRef.current;
+    const provider = createThemeProvider(`variant-comparison-${panelId}-${themeRevision}`);
     if (!provider) return;
     try {
       const queuedTheme = loadQueueRef.current.then(async () => {
-        if (viewerRef.current !== viewer) return;
+        if (viewerRef.current !== viewer || themeRevision !== themeRevisionRef.current) return;
         const previousProvider = themeProviderRef.current;
         try {
           registry.add(provider);
@@ -697,6 +693,7 @@ function VariantStructurePanel({
       subscription?.unsubscribe?.();
       cameraSubscription?.unsubscribe?.();
       cameraSyncRef.current.cameras.delete(panelId);
+      cameraSyncRef.current.anchors.delete(panelId);
       cameraSyncRef.current.appliedSnapshots.delete(panelId);
       disposeViewer();
       setViewerReady(false);
@@ -753,11 +750,6 @@ function VariantStructurePanel({
         const previousCameraSnapshot = hasLoadedStructureRef.current ? camera?.getSnapshot?.() : null;
         await viewer.plugin.clear();
         if (!active || revision !== loadRevisionRef.current) return;
-        const drawBaseline = canvas3d?.didDraw?.value;
-        const renderReady = waitForCanvasDraw(canvas3d, { signal: renderController.signal, drawBaseline });
-        // Handle a timeout while the CIF request is still in flight; it is
-        // surfaced below when the load pipeline awaits this promise.
-        renderReady.catch(() => undefined);
         const cachedSnapshot = structureSnapshotCacheRef.current.get(source.id);
         if (cachedSnapshot) {
           await viewer.plugin.runTask(viewer.plugin.state.data.setSnapshot(cachedSnapshot));
@@ -786,9 +778,9 @@ function VariantStructurePanel({
 
         canvas3d?.requestResize?.();
         if (canvas3d?.camera && previousCameraSnapshot && !mutantLoadUsesReferenceCamera) {
-          canvas3d.camera.setState(previousCameraSnapshot, 0);
+          setCameraSnapshotImmediately(canvas3d.camera, previousCameraSnapshot);
         } else if (canvas3d?.camera) {
-          viewer.plugin.managers.camera.reset?.(undefined, CAMERA_RESET_DURATION_MS, {
+          viewer.plugin.managers.camera.reset?.(undefined, 0, {
             easing: 'cubic-out',
             trajectory: 'linear',
           });
@@ -813,9 +805,15 @@ function VariantStructurePanel({
         if (!active || revision !== loadRevisionRef.current) return;
         canvas3d?.requestResize?.();
         canvas3d?.requestDraw?.();
-        await renderReady;
+        await waitForCanvasDraw(canvas3d, {
+          signal: renderController.signal,
+          allowCommittedStructure: true,
+        });
         if (!active || revision !== loadRevisionRef.current) return;
-        if (canvas3d?.camera) cameraSyncRef.current.cameras.set(panelId, canvas3d.camera);
+        if (canvas3d?.camera) {
+          cameraSyncRef.current.anchors.set(panelId, Array.from(canvas3d.boundingSphereVisible.center));
+          cameraSyncRef.current.cameras.set(panelId, canvas3d.camera);
+        }
         setViewerState('ready');
         onStructureReadyRef.current?.(panelId, source.id, true);
         // While synced, the reference panel owns camera changes. Loading a new
@@ -841,6 +839,7 @@ function VariantStructurePanel({
       loadRevisionRef.current += 1;
       suspendCameraSync(cameraSyncRef);
       cameraSyncRef.current.cameras.delete(panelId);
+      cameraSyncRef.current.anchors.delete(panelId);
       cameraSyncRef.current.appliedSnapshots.delete(panelId);
       onStructureReadyRef.current?.(panelId, source?.id ?? '', false);
     };
@@ -865,10 +864,15 @@ function VariantStructurePanel({
         if (cameraSyncEnabledRef.current) {
           suspendCameraSync(cameraSyncRef, CAMERA_RESET_DURATION_MS + 40);
         }
-        viewer.plugin.managers.camera.reset?.(undefined, CAMERA_RESET_DURATION_MS, { easing: 'cubic-out', trajectory: 'linear' });
+        cameraSyncRef.current.anchors.set(panelId, Array.from(viewer.plugin.canvas3d.boundingSphereVisible.center));
         if (!cameraSyncEnabledRef.current || panelId === 'first') {
-          requestCameraSyncAfterAction(cameraSyncRef, panelId, CAMERA_RESET_DURATION_MS + 40);
+          viewer.plugin.managers.camera.reset?.(undefined, CAMERA_RESET_DURATION_MS, { easing: 'cubic-out', trajectory: 'linear' });
         }
+        requestCameraSyncAfterAction(
+          cameraSyncRef,
+          cameraSyncEnabledRef.current ? 'first' : panelId,
+          CAMERA_RESET_DURATION_MS + 40,
+        );
         appliedSelectionTokenRef.current = selectionToken;
       } catch { /* camera reset is an enhancement */ }
       return;
@@ -887,9 +891,20 @@ function VariantStructurePanel({
       try {
         viewer.plugin.managers.interactivity.lociSelects.deselectAll();
         viewer.structureInteractivity({ elements: { items }, action: ['select'] });
+        if (cameraSyncEnabledRef.current) {
+          const camera = viewer.plugin.canvas3d.camera;
+          setCameraSnapshotImmediately(camera, camera.getSnapshot());
+        }
         const focusSphere = selectedResidueFocusSphere(structureLibRef.current, viewer, items);
-        if (focusSphere) {
-          viewer.plugin.managers.camera.focusSphere(focusSphere, RESIDUE_FOCUS_OPTIONS);
+        if (focusSphere) cameraSyncRef.current.anchors.set(panelId, Array.from(focusSphere.center));
+        if (cameraSyncEnabledRef.current && panelId === 'second') {
+          // The reference owns programmatic focus; this panel only highlights the residue.
+          requestCameraSyncAfterAction(cameraSyncRef, 'first');
+        } else if (focusSphere) {
+          viewer.plugin.managers.camera.focusSphere(focusSphere, {
+            ...RESIDUE_FOCUS_OPTIONS,
+            durationMs: cameraSyncEnabledRef.current ? 0 : RESIDUE_FOCUS_OPTIONS.durationMs,
+          });
         } else {
           viewer.structureInteractivity({
             elements: { items },
@@ -914,7 +929,7 @@ function VariantStructurePanel({
       );
     }
     return () => window.clearTimeout(focusTimer);
-  }, [panelId, selectedPosition, selectionRevision, source?.id, structureMapping, structureState, structureUrl, viewerState]);
+  }, [cameraSyncEnabled, panelId, selectedPosition, selectionRevision, source?.id, structureMapping, structureState, structureUrl, viewerState]);
 
   return (
     <article class="variant-structure-card">
@@ -940,7 +955,7 @@ function VariantStructurePanel({
           aria-label={structureUrl ? `${sourceRole}: estructura molecular publicada` : `${sourceRole}: estructura no disponible`}
         />
         {viewerState === 'loading' && (
-          <StatePanel kind="loading" compact title="Cargando estructura" description="Descargando el modelo publicado de la corrida." className="variant-viewport-state" />
+          <StatePanel kind="loading" compact title="Cargando estructura" description="Preparando la estructura para visualizarla." className="variant-viewport-state" />
         )}
         {viewerState === 'unavailable' && (
           <StatePanel kind="empty" compact icon="box" title="Estructura no disponible" description="No hay un PDB o mmCIF publicado para esta vista." className="variant-viewport-state" />
@@ -1332,6 +1347,7 @@ export default function VariantComparison({ proteinId }) {
     enabled: true,
     applying: false,
     cameras: new Map(),
+    anchors: new Map(),
     appliedSnapshots: new Map(),
     cameraOffsets: new Map([['first', ZERO_CAMERA_OFFSET], ['second', ZERO_CAMERA_OFFSET]]),
     frame: null,
@@ -1677,12 +1693,9 @@ export default function VariantComparison({ proteinId }) {
     const isDeselecting = activeSelectedPosition === position;
     setSelectionRevision((current) => current + 1);
     setSelectedPosition(isDeselecting ? null : position);
-    if (isDeselecting) {
-      setSelectedVariantKey('');
-      return;
-    }
+    if (isDeselecting) return;
     const variant = variants.find((item) => item.aa_position === position);
-    setSelectedVariantKey(variant ? variantKey(variant) : '');
+    if (variant) setSelectedVariantKey(variantKey(variant));
   };
   const selectSource = (key, setSourceKey, otherSource) => {
     selectionInitializedRef.current = true;

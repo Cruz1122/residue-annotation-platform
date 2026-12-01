@@ -77,10 +77,11 @@ const groups: NavigationGroup[] = mode === 'library'
   <!-- Session state exists only in the browser's sessionStorage. This component
        updates its own DOM instead of hydrating a Preact island, so route swaps
        cannot produce an SSR/client tree mismatch. -->
-  <SessionNavigation active={active} />
+  {mode !== 'library' && <SessionNavigation active={active} />}
 </nav>
 
 <style>
+  .sidebar [hidden] { display: none !important; }
   .sidebar {
     position: fixed;
     z-index: 60;
